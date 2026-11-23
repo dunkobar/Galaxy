@@ -3,7 +3,7 @@
  * independently from the page. In the browser they are plain global functions. */
 
 var DEFAULT_CAMERA = {
-    eye: { x: 1.5, y: 1.5, z: 1.2 },
+    eye: { x: 1.55, y: 1.65, z: 1.15 },
     center: { x: 0, y: 0, z: 0 },
     up: { x: 0, y: 0, z: 1 },
   };
@@ -15,6 +15,9 @@ var DEFAULT_CAMERA = {
     star: '#69735f',
     selected: '#b05d3b',
     edge: '#a5aa9a',
+    highlight: '#d34f3c',
+    clusters: ['#d95f02', '#1b9e77', '#7570b3', '#e7298a',
+      '#66a61e', '#e6ab02', '#a6761d', '#666666'],
   };
   
   /* Number -> text; null (e.g. "shortest edge" with fewer than 2 stars) -> a dash. */
@@ -39,20 +42,26 @@ var DEFAULT_CAMERA = {
   
   function hoverText(star) {
     return escapeHoverText(star.name) + '<br>x: ' + formatNumber(star.x) +
-      '<br>y: ' + formatNumber(star.y) + '<br>z: ' + formatNumber(star.z);
+      '<br>y: ' + formatNumber(star.y) + '<br>z: ' + formatNumber(star.z) +
+      (star.cluster === undefined ? '' : '<br>Cluster: ' + (star.cluster + 1));
   }
   
-  /* Returns [edgeTrace, starTrace]. The tree is one line trace: every edge
-   * contributes (start, end, null); the null makes Plotly lift the pen, so
-   * separate edges are not joined. */
+  /* The tree is one line trace: every edge contributes (start, end, null);
+   * the null makes Plotly lift the pen, so separate edges are not joined. */
   function buildTraces(snap, opts) {
     var showMst = !opts || opts.showMst !== false;
     var selected = opts && opts.selected;
+    var edges = opts && opts.edges ? opts.edges : snap.edges;
+    var highlight = opts && opts.highlight;
+    var showClusters = highlight && highlight.type === 'clusters';
+    var starCount = snap.stars.length;
+    var markerSize = starCount > 500 ? 2 : starCount > 150 ? 3 : 4;
+    var edgeWidth = starCount > 500 ? 1 : starCount > 150 ? 1.25 : 2;
     var ex = [], ey = [], ez = [];
     if (showMst) {
-      for (var e = 0; e < snap.edges.length; e++) {
-        var a = snap.stars[snap.edges[e][0]];
-        var b = snap.stars[snap.edges[e][1]];
+      for (var e = 0; e < edges.length; e++) {
+        var a = snap.stars[edges[e][0]];
+        var b = snap.stars[edges[e][1]];
         ex.push(a.x, b.x, null);
         ey.push(a.y, b.y, null);
         ez.push(a.z, b.z, null);
@@ -61,15 +70,39 @@ var DEFAULT_CAMERA = {
     var edgeTrace = {
       type: 'scatter3d', mode: 'lines', name: 'Tree',
       x: ex, y: ey, z: ez,
-      line: { color: COLORS.edge, width: 2 },
-      opacity: 0.7, hoverinfo: 'skip', showlegend: false,
+      line: { color: COLORS.edge, width: edgeWidth },
+      opacity: starCount > 150 ? 0.42 : 0.7, hoverinfo: 'skip', showlegend: false,
     };
+    var traces = [edgeTrace];
+    if (highlight && highlight.type === 'edge' && highlight.edge) {
+      var highlighted = highlight.edge;
+      var a = snap.stars[highlighted[0]];
+      var b = snap.stars[highlighted[1]];
+      traces.push({
+        type: 'scatter3d', mode: 'lines+markers', name: 'Highlighted edge',
+        x: [a.x, b.x], y: [a.y, b.y], z: [a.z, b.z],
+        text: [
+          escapeHoverText(a.name) + ' — ' + escapeHoverText(b.name) +
+            '<br>Length: ' + formatNumber(highlighted[2]),
+          escapeHoverText(b.name) + ' — ' + escapeHoverText(a.name) +
+            '<br>Length: ' + formatNumber(highlighted[2]),
+        ],
+        hovertemplate: '%{text}<extra></extra>',
+        line: { color: COLORS.highlight, width: Math.max(4, edgeWidth * 2.5) },
+        marker: { color: COLORS.highlight, size: Math.max(7, markerSize * 2) },
+        showlegend: false,
+      });
+    }
     var sizes = [];
     var colors = [];
     for (var i = 0; i < snap.stars.length; i++) {
       var on = selected != null && snap.stars[i].name === selected;
-      sizes.push(on ? 10 : 4);
-      colors.push(on ? COLORS.selected : COLORS.star);
+      var cluster = Number.isInteger(snap.stars[i].cluster) ? snap.stars[i].cluster : 0;
+      sizes.push(on ? Math.max(8, markerSize * 2) :
+        showClusters ? Math.max(5, markerSize) : markerSize);
+      colors.push(on ? COLORS.selected : showClusters
+        ? COLORS.clusters[cluster % COLORS.clusters.length]
+        : COLORS.star);
     }
     var starTrace = {
       type: 'scatter3d', mode: 'markers', name: 'Stars',
@@ -81,20 +114,29 @@ var DEFAULT_CAMERA = {
       marker: { size: sizes, color: colors },
       showlegend: false,
     };
-    return [edgeTrace, starTrace];
+    traces.push(starTrace);
+    return traces;
   }
   
   /* The camera is deliberately NOT set here: 'uirevision' makes Plotly keep
    * whatever rotation/zoom the user has, so adding a star doesn't reset the view. */
-  function buildLayout(snap) {
+  function buildLayout(snap, opts) {
+    opts = opts || {};
     var empty = snap.stars.length === 0;
-    function axis(title) {
+    function axis(title, showPlanes) {
       var ax = {
         title: { text: title },
         color: COLORS.text,
+        tickfont: { size: 10, color: COLORS.text },
+        tickformat: '~g',
+        nticks: 6,
+        ticks: 'outside',
+        showgrid: showPlanes,
         gridcolor: COLORS.grid,
         zerolinecolor: COLORS.grid,
-        showbackground: true,
+        zeroline: showPlanes,
+        showline: true,
+        showbackground: showPlanes,
         backgroundcolor: COLORS.background,
       };
       if (empty) { ax.range = [-1, 1]; ax.autorange = false; } else { ax.autorange = true; }
@@ -108,23 +150,33 @@ var DEFAULT_CAMERA = {
       hoverlabel: { bgcolor: '#fffefa', font: { color: '#34342f' } },
       scene: {
         aspectmode: 'data',           // true distances, so the tree looks right
-        dragmode: 'orbit',            // left-drag rotates; wheel zooms; right-drag pans
+        dragmode: 'turntable',
+        camera: {
+          eye: DEFAULT_CAMERA.eye,
+          center: DEFAULT_CAMERA.center,
+          up: DEFAULT_CAMERA.up,
+          projection: { type: 'orthographic' },
+        },
         bgcolor: COLORS.background,
-        xaxis: axis('X'), yaxis: axis('Y'), zaxis: axis('Z'),
+        xaxis: axis('X coordinate', opts.showPlanes !== false),
+        yaxis: axis('Y coordinate', opts.showPlanes !== false),
+        zaxis: axis('Z coordinate', opts.showPlanes !== false),
       },
     };
   }
   
-  /* [label, text] pairs for the bottom statistics panel. */
-  function statsRows(stats) {
+  /* [label, text, action] rows for the bottom statistics panel. */
+  function statsRows(stats, shortestLength, longestLength) {
     return [
-      ['Stars', String(stats.stars)],
-      ['Tree edges', String(stats.edges)],
-      ['Total length', formatNumber(stats.total_length)],
-      ['Shortest edge', formatNumber(stats.shortest)],
-      ['Longest edge', formatNumber(stats.longest)],
-      ['Average edge', formatNumber(stats.average)],
-      ['Clusters', String(stats.clusters)],
+      ['Stars', String(stats.stars), null],
+      ['Tree edges', String(stats.edges), null],
+      ['Total length', formatNumber(stats.total_length), null],
+      ['Shortest edge', formatNumber(shortestLength),
+        shortestLength === null ? null : 'shortest'],
+      ['Longest edge', formatNumber(longestLength),
+        longestLength === null ? null : 'longest'],
+      ['Average edge', formatNumber(stats.average), null],
+      ['Clusters', String(stats.clusters), stats.stars ? 'clusters' : null],
     ];
   }
   

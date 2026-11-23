@@ -115,10 +115,10 @@ class Galaxy:
     def tree(self):
         """Minimum spanning tree as a list of (name_a, name_b, length).
 
-        Runs Prim's algorithm on the current stars: O(n^2) for n stars
-        (plus O(n) to translate indexes back to names). 0 or 1 stars
-        give an empty list.
+        Runs Prim's algorithm on stars sorted by name for stable tie-breaking:
+        O(n^2) for n stars (plus O(n) to translate indexes back to names).
+        0 or 1 stars give an empty list.
         """
-        names = list(self._stars.keys())
+        names = sorted(self._stars)
         points = [self._stars[n] for n in names]
         return [(names[i], names[j], d) for i, j, d in prim_mst(points)]

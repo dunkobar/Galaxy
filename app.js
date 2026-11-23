@@ -16,7 +16,8 @@
     var $ = function (id) { return document.getElementById(id); };
     var state = {
       session: null, showMst: true, snap: null, selected: null,
-      plotClicksBound: false, csvAction: null,
+      plotClicksBound: false, csvAction: null, mstVariant: 0, editingName: null,
+      highlight: null, showPlanes: true,
     };
   
     /* ---------- messages ---------- */
@@ -24,7 +25,7 @@
     function starsText(n) {
       return n + (n === 1 ? ' star' : ' stars');
     }
-  
+
     function setMessage(text, isError) {
       var m = $('message');
       m.textContent = text;
@@ -33,12 +34,36 @@
   
     /* ---------- drawing ---------- */
   
+    function currentEdges() {
+      return state.snap.mst_variants[state.mstVariant] || state.snap.edges;
+    }
+
+    function extremeEdge(edges, longest) {
+      return edges.reduce(function (best, edge) {
+        return !best || (longest ? edge[2] > best[2] : edge[2] < best[2])
+          ? edge : best;
+      }, null);
+    }
+
     function renderStats(stats) {
       var box = $('stats');
       box.replaceChildren();
-      statsRows(stats).forEach(function (row) {
-        var item = document.createElement('div');
-        item.className = 'stat';
+      var edges = currentEdges();
+      var shortest = extremeEdge(edges, false);
+      var longest = extremeEdge(edges, true);
+      statsRows(stats, shortest && shortest[2], longest && longest[2]).forEach(function (row) {
+        var item = document.createElement(row[2] ? 'button' : 'div');
+        item.className = row[2] ? 'stat stat-action' : 'stat';
+        if (row[2]) {
+          item.type = 'button';
+          item.setAttribute('aria-pressed', String(
+            state.highlight && state.highlight.type === row[2]
+          ));
+          item.title = row[2] === 'clusters'
+            ? 'Click to color-code the MST clusters'
+            : 'Click to highlight this edge in the 3D view';
+          item.addEventListener('click', function () { toggleHighlight(row[2]); });
+        }
         var label = document.createElement('span');
         label.className = 'label';
         label.textContent = row[0];
@@ -49,6 +74,17 @@
         box.append(item);
       });
     }
+
+    function toggleHighlight(type) {
+      if (!state.snap) return;
+      state.highlight = state.highlight && state.highlight.type === type
+        ? null : { type: type };
+      renderStats(state.snap.stats);
+      renderPlot(state.snap);
+      setMessage(state.highlight
+        ? type === 'clusters' ? 'Color-coding MST clusters.' : 'Highlighting the ' + type + ' edge.'
+        : 'Highlight cleared.', false);
+    }
   
     function renderStarList(stars) {
       var list = $('star-list');
@@ -58,20 +94,21 @@
         var none = document.createElement('li');
         var note = document.createElement('span');
         note.className = 'empty';
-        note.textContent = 'No stars yet.';
+        note.textContent = 'No stars yet. Use + to add one.';
         none.append(note);
         list.append(none);
         return;
       }
       stars.forEach(function (s) {
         var li = document.createElement('li');
+        li.className = 'star-row';
         var picked = s.name === state.selected;
-        if (picked) li.className = 'selected';
+        if (picked) li.classList.add('selected');
         var button = document.createElement('button');
         button.type = 'button';
         button.className = 'star-pick';
         button.setAttribute('aria-pressed', String(picked));
-        button.title = picked ? 'Click to deselect' : 'Select this star';
+        button.title = 'Click to select; double-click to edit';
         var name = document.createElement('span');
         name.className = 'name';
         name.textContent = s.name;                 // textContent: never parsed as HTML
@@ -82,17 +119,85 @@
         button.addEventListener('click', function () {
           selectStar(s.name, { toggle: true });
         });
-        li.append(button);
+        button.addEventListener('dblclick', function () {
+          openStarDialog(s.name);
+        });
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'delete-star icon-button';
+        remove.setAttribute('aria-label', 'Delete ' + s.name);
+        remove.title = 'Delete ' + s.name;
+        remove.textContent = '🗑';
+        remove.addEventListener('click', function (event) {
+          event.stopPropagation();
+          onDeleteStar(s.name);
+        });
+        li.append(button, remove);
         list.append(li);
       });
+    }
+
+    function renderMstLayouts(snap) {
+      var list = $('mst-layout-list');
+      list.replaceChildren();
+      if (snap.stars.length < 2) {
+        var empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = 'Add at least two stars to build a network.';
+        list.append(empty);
+        return;
+      }
+
+      if (!snap.mst_variants_complete) {
+        var note = document.createElement('p');
+        note.className = 'sample-note';
+        note.textContent = 'Showing sampled layouts; more equal-cost trees may exist.';
+        list.append(note);
+      }
+      snap.mst_variants.forEach(function (_, index) {
+        var option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'layout-option';
+        option.setAttribute('aria-pressed', String(index === state.mstVariant));
+        var title = document.createElement('span');
+        title.className = 'layout-title';
+        title.textContent = snap.mst_variant_ids[index] + ' · ' +
+          (index === 0 ? 'Baseline' : 'Equal-cost alternative');
+        var description = document.createElement('span');
+        description.className = 'layout-description';
+        description.textContent = index === 0
+          ? 'Minimum-length backbone for a cost benchmark; it has no backup links.'
+          : 'Same minimum length, different tied links. Review for site access, line-of-sight, or easier installation.';
+        option.append(title, description);
+        option.addEventListener('click', function () {
+          selectMstVariant(index);
+        });
+        list.append(option);
+      });
+    }
+
+    function selectMstVariant(index) {
+      state.mstVariant = index;
+      renderMstLayouts(state.snap);
+      renderStats(state.snap.stats);
+      renderPlot(state.snap);
+      setMessage('Showing ' + (index === 0 ? 'the baseline minimum-cost network.' :
+        'equal-cost alternative ' + (index + 1) + '.'), false);
     }
   
     function renderPlot(snap) {
       var config = { responsive: true, displaylogo: false, displayModeBar: false };
       return Plotly.react(
         'plot',
-        buildTraces(snap, { showMst: state.showMst, selected: state.selected }),
-        buildLayout(snap),
+        buildTraces(snap, {
+          showMst: state.showMst, selected: state.selected, edges: currentEdges(),
+          highlight: state.highlight && state.highlight.type === 'clusters'
+            ? state.highlight : state.highlight && {
+              type: 'edge',
+              edge: extremeEdge(currentEdges(), state.highlight.type === 'longest'),
+            },
+        }),
+        buildLayout(snap, { showPlanes: state.showPlanes }),
         config
       ).then(function () {
         var plot = $('plot');
@@ -116,6 +221,9 @@
       var snap = JSON.parse(state.session.snapshot());
       var ms = performance.now() - t0;
       state.snap = snap;
+      state.mstVariant = 0;
+      state.highlight = null;
+      $('network-section').open = snap.mst_variants.length > 1;
   
       $('galaxy-name').textContent = snap.name;
       if (state.selected && !snap.stars.some(function (s) { return s.name === state.selected; })) {
@@ -124,6 +232,7 @@
       }
       renderStats(snap.stats);
       renderStarList(snap.stars);
+      renderMstLayouts(snap);
       renderPlot(snap);
       syncForm();
       $('algo').textContent = 'Tree + statistics: ' + ms.toFixed(1) + ' ms for ' +
@@ -139,11 +248,41 @@
     function onToggleMst() {
       state.showMst = !state.showMst;
       setToggle($('btn-mst'), state.showMst);
+      $('btn-mst').textContent = state.showMst ? 'Hide links' : 'Show links';
+      $('btn-mst').title = state.showMst
+        ? 'Hide the minimum spanning tree'
+        : 'Show the minimum spanning tree';
       if (state.snap) renderPlot(state.snap);
     }
-  
+
     function onResetView() {
-      Plotly.relayout('plot', { 'scene.camera': DEFAULT_CAMERA });
+      Plotly.relayout('plot', {
+        'scene.camera': {
+          eye: DEFAULT_CAMERA.eye,
+          center: DEFAULT_CAMERA.center,
+          up: DEFAULT_CAMERA.up,
+          projection: { type: 'orthographic' },
+        },
+      });
+    }
+
+    function onTogglePlanes() {
+      state.showPlanes = !state.showPlanes;
+      var button = $('btn-planes');
+      setToggle(button, state.showPlanes);
+      button.textContent = state.showPlanes ? 'Hide XYZ planes' : 'Show XYZ planes';
+      button.title = state.showPlanes
+        ? 'Hide the X, Y, and Z coordinate planes'
+        : 'Show the X, Y, and Z coordinate planes';
+      if (state.snap) {
+        var update = {};
+        ['xaxis', 'yaxis', 'zaxis'].forEach(function (axis) {
+          update['scene.' + axis + '.showbackground'] = state.showPlanes;
+          update['scene.' + axis + '.showgrid'] = state.showPlanes;
+          update['scene.' + axis + '.zeroline'] = state.showPlanes;
+        });
+        Plotly.relayout('plot', update);
+      }
     }
   
     function onToggleSidebar() {
@@ -160,13 +299,12 @@
     }
 
     function syncForm() {
-      var selected = !!state.selected;
-      var ready = !!state.session;
-      $('star-form-title').textContent = selected ? 'Edit star' : 'Add a star';
-      $('btn-add').disabled = !ready || selected;
-      $('btn-update').disabled = !selected;
-      $('btn-remove').disabled = !selected;
-      $('btn-deselect').hidden = !selected;
+      $('btn-add-star').disabled = !state.session;
+    }
+
+    function setStarsExpanded(expanded) {
+      $('stars-section').open = expanded;
+      $('stars-panel').classList.toggle('collapsed', !expanded);
     }
 
     function fillForm(star) {
@@ -176,9 +314,20 @@
       $('star-z').value = String(star.z);
     }
 
+    function openStarDialog(name) {
+      var star = name && state.snap.stars.find(function (item) { return item.name === name; });
+      if (name && !star) return;
+      state.editingName = name || null;
+      if (star) fillForm(star);
+      else $('star-form').reset();
+      $('star-dialog-title').textContent = star ? 'Edit star' : 'Add a star';
+      $('btn-save-star').textContent = star ? 'Save changes' : 'Add star';
+      $('star-dialog').showModal();
+      $('star-name').focus();
+    }
+
     function clearSelection() {
       state.selected = null;
-      $('star-form').reset();
       syncForm();
       if (state.snap) {
         renderStarList(state.snap.stars);
@@ -200,11 +349,10 @@
       }
       if (!star) return;
       state.selected = name;
-      fillForm(star);
-      syncForm();
       renderStarList(state.snap.stars);
       renderPlot(state.snap);
       if (opts.scroll) {
+        setStarsExpanded(true);
         var rows = $('star-list').querySelectorAll('li.selected');
         if (rows.length) rows[0].scrollIntoView({ block: 'nearest' });
       }
@@ -213,59 +361,55 @@
 
     function onAdd(e) {
       e.preventDefault();
-      if (state.selected) { onUpdate(); return; }
+      if (state.editingName) { onUpdate(); return; }
       var name = field('star-name');
       var result = JSON.parse(state.session.add_star(name, field('star-x'), field('star-y'), field('star-z')));
       if (!result.ok) { setMessage(result.error, true); return; }
+      $('star-dialog').close();
+      setStarsExpanded(true);
       refresh();
-      selectStar(name.trim(), { silent: true });
+      selectStar(name.trim(), { silent: true, scroll: true });
       setMessage("Added star '" + name.trim() + "'.", false);
     }
 
     function onUpdate() {
-      if (!state.selected) return;
-      var name = state.selected;
+      if (!state.editingName) return;
+      var name = state.editingName;
       var newName = field('star-name');
       var result = JSON.parse(state.session.edit_star(
         name, field('star-x'), field('star-y'), field('star-z'), newName
       ));
       if (!result.ok) { setMessage(result.error, true); return; }
       newName = newName.trim();
+      $('star-dialog').close();
       state.selected = newName;
       refresh();
       selectStar(newName, { silent: true });
       setMessage("Updated star '" + newName + "'.", false);
     }
 
-    function onRemove() {
-      if (!state.selected) return;
-      var name = state.selected;
+    function onDeleteStar(name) {
       var result = JSON.parse(state.session.remove_star(name));
       if (!result.ok) { setMessage(result.error, true); return; }
-      state.selected = null;
-      $('star-form').reset();
+      if (state.selected === name) state.selected = null;
       refresh();
       setMessage("Removed star '" + name + "'.", false);
     }
 
     function onLoadDemo() {
-      var raw = $('demo-count').value.trim();
-      var count = Number(raw);
-      if (raw === '' || !Number.isInteger(count) || count < 0 || count > 1000) {
-        setMessage('Demo star count must be a whole number from 0 to 1000.', true);
-        return;
-      }
-      var seed = Math.floor(Math.random() * 1e9);   // shown below so a galaxy can be recreated
-      var result = JSON.parse(state.session.load_demo(count, seed));
+      var preset = $('demo-preset').value;
+      var result = JSON.parse(state.session.load_preset(preset));
       if (!result.ok) { setMessage(result.error, true); return; }
       state.selected = null;
+      setStarsExpanded(true);
       $('star-form').reset();
       refresh();
-      setMessage('Loaded a demo galaxy with ' + starsText(count) + ' (seed ' + seed + ').', false);
+      setMessage('Loaded ' + $('demo-preset').selectedOptions[0].textContent + '.', false);
     }
   
     function onClear() {
       JSON.parse(state.session.clear());
+      if ($('star-dialog').open) $('star-dialog').close();
       state.selected = null;
       $('star-form').reset();
       refresh();
@@ -419,7 +563,11 @@
   
     async function boot() {
       initResizer();
+      $('stars-section').addEventListener('toggle', function () {
+        $('stars-panel').classList.toggle('collapsed', !$('stars-section').open);
+      });
       $('btn-mst').addEventListener('click', onToggleMst);
+      $('btn-planes').addEventListener('click', onTogglePlanes);
       $('btn-sidebar').addEventListener('click', onToggleSidebar);
   
       try {
@@ -435,6 +583,10 @@
       }).observe($('plot'));
   
       $('btn-reset').addEventListener('click', onResetView);
+      $('btn-add-star').addEventListener('click', function () { openStarDialog(null); });
+      $('btn-cancel-star').addEventListener('click', function () { $('star-dialog').close(); });
+      $('btn-cancel-star-secondary').addEventListener('click', function () { $('star-dialog').close(); });
+      $('star-dialog').addEventListener('close', function () { state.editingName = null; });
       $('btn-demo').addEventListener('click', onLoadDemo);
       $('btn-clear').addEventListener('click', onClear);
       $('btn-save').addEventListener('click', onSaveCsv);
@@ -442,12 +594,6 @@
       $('btn-import').addEventListener('click', function () { chooseCsv('import'); });
       $('csv-file').addEventListener('change', onCsvFileSelected);
       $('star-form').addEventListener('submit', onAdd);
-      $('btn-update').addEventListener('click', onUpdate);
-      $('btn-remove').addEventListener('click', onRemove);
-      $('btn-deselect').addEventListener('click', function () {
-        clearSelection();
-        setMessage('Selection cleared.', false);
-      });
       $('btn-demo').disabled = false;
       $('btn-clear').disabled = false;
       $('btn-save').disabled = false;
@@ -456,7 +602,7 @@
       syncForm();
 
       refresh();
-      setMessage('Ready. Add a star with a name and coordinates, or load the demo galaxy.', false);
+      setMessage('Ready. Drag to rotate, scroll to zoom; turntable keeps Z upright.', false);
     }
   
     // Any unexpected error during start-up is shown in the message line.

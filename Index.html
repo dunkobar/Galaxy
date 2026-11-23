@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Galaxy Explorer</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <div id="app">
@@ -15,7 +15,9 @@
       <button id="btn-import" disabled>Import CSV</button>
       <span class="spacer"></span>
       <button id="btn-mst" class="toggle" aria-pressed="true"
-              title="Show or hide the minimum spanning tree">Show tree</button>
+              title="Hide the minimum spanning tree">Hide links</button>
+      <button id="btn-planes" class="toggle" aria-pressed="true"
+              title="Hide the X, Y, and Z coordinate planes">Hide XYZ planes</button>
       <button id="btn-reset" title="Return the 3D view to its starting angle and zoom">Reset view</button>
       <button id="btn-sidebar" aria-pressed="true" title="Show or hide the sidebar">Sidebar</button>
     </header>
@@ -23,52 +25,57 @@
 
     <div id="main">
       <aside id="sidebar" aria-label="Galaxy sidebar">
-        <section>
-          <h2>Galaxy</h2>
-          <div id="galaxy-name">Untitled</div>
-        </section>
+        <details class="sidebar-group" open>
+          <summary>Galaxy</summary>
+          <div class="group-content"><div id="galaxy-name">Untitled</div></div>
+        </details>
 
-        <section>
-          <h2 id="star-form-title">Add a star</h2>
-          <form id="star-form">
-            <label class="field" for="star-name">Name
-              <input id="star-name" type="text" autocomplete="off" spellcheck="false"
-                     placeholder="Vega">
-            </label>
-            <div class="coord-fields">
-              <label class="field" for="star-x">X
-                <input id="star-x" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
-              </label>
-              <label class="field" for="star-y">Y
-                <input id="star-y" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
-              </label>
-              <label class="field" for="star-z">Z
-                <input id="star-z" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
-              </label>
+        <div id="stars-panel" class="star-panel sidebar-group grow">
+          <details id="stars-section" open>
+            <summary>Stars <span id="star-count" class="muted">(0)</span></summary>
+            <div class="group-content">
+              <p class="section-note star-help">Click to select, double-click to edit, or hover for delete.</p>
+              <ul id="star-list"></ul>
             </div>
-            <div class="row">
-              <button type="submit" id="btn-add" disabled>Add</button>
-              <button type="button" id="btn-update" disabled>Update</button>
-              <button type="button" id="btn-remove" disabled>Remove</button>
-              <button type="button" id="btn-deselect" hidden>Deselect</button>
-            </div>
-          </form>
-        </section>
+          </details>
+          <button type="button" id="btn-add-star" class="icon-button section-action"
+                  aria-label="Add star" title="Add a star" disabled>
+            <span aria-hidden="true">+</span>
+          </button>
+        </div>
 
-        <section class="grow">
-          <h2>Stars <span id="star-count" class="muted"></span></h2>
-          <ul id="star-list"></ul>
-        </section>
-
-        <section class="dev">
-          <h2>Sample data</h2>
-          <div class="row">
-            <label for="demo-count">Stars</label>
-            <input id="demo-count" type="number" min="0" max="1000" step="1" value="60">
-            <button id="btn-demo" disabled>Load demo</button>
-            <button id="btn-clear" disabled>Clear</button>
+        <details class="sidebar-group" id="network-section">
+          <summary>Network designs</summary>
+          <div class="group-content">
+            <p class="section-note">
+              Every layout below has the same minimum total link length. Compare
+              them as candidate backbones. Terrain, access, and line-of-sight are
+              not modeled, so use those as human review criteria.
+            </p>
+            <div id="mst-layout-list" class="layout-list"></div>
           </div>
-        </section>
+        </details>
+
+        <details class="sidebar-group" id="demo-section">
+          <summary>Presentation demos</summary>
+          <div class="group-content">
+            <label class="field" for="demo-preset">Scenario
+              <select id="demo-preset">
+                <option value="triangle">Three-star tie (3 possible MSTs)</option>
+                <option value="square">Square tie (4 possible MSTs)</option>
+                <option value="clusters">Three clusters and a long bridge</option>
+                <option value="milky_way">Milky Way-inspired spiral (synthetic)</option>
+              </select>
+            </label>
+            <div class="demo-actions">
+              <button id="btn-demo" disabled>Load scenario</button>
+              <button id="btn-clear" disabled>Clear</button>
+            </div>
+            <p class="section-note">
+              The Milky Way view is a synthetic illustration, not a real star catalog.
+            </p>
+          </div>
+        </details>
       </aside>
 
       <div id="resizer" role="separator" aria-orientation="vertical" tabindex="0"
@@ -76,6 +83,38 @@
 
       <main id="plot" aria-label="3D view of the galaxy"></main>
     </div>
+
+    <dialog id="star-dialog" aria-labelledby="star-dialog-title">
+      <form id="star-form">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">STAR DETAILS</p>
+            <h2 id="star-dialog-title">Add a star</h2>
+          </div>
+          <button type="button" id="btn-cancel-star" class="icon-button close-dialog"
+                  aria-label="Close dialog" title="Close">×</button>
+        </div>
+        <label class="field" for="star-name">Name
+          <input id="star-name" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="Vega" required>
+        </label>
+        <div class="coord-fields">
+          <label class="field" for="star-x">X
+            <input id="star-x" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+          </label>
+          <label class="field" for="star-y">Y
+            <input id="star-y" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+          </label>
+          <label class="field" for="star-z">Z
+            <input id="star-z" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="btn-cancel-star-secondary">Cancel</button>
+          <button type="submit" id="btn-save-star" class="primary-button">Add star</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Bottom panel: statistics and status -->
     <footer id="bottom">
@@ -88,7 +127,7 @@
   <!-- Versions are pinned here. If one fails to load, the page says so. -->
   <script src="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/pyodide.js"></script>
   <script src="https://cdn.plot.ly/plotly-3.7.0.min.js" charset="utf-8"></script>
-  <script src="render.js"></script>
-  <script src="app.js"></script>
+  <script src="render.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
